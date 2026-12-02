@@ -21,7 +21,7 @@ export const authOptions: NextAuthOptions = {
                             {email: credentials.identifier},
                             {username: credentials.identifier}
                         ]
-                    }).select('-messages').lean()
+                    }).lean()
                     if(!user) {
                         throw new Error("No user found with this email or username")
                     }

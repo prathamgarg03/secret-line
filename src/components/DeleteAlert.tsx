@@ -17,7 +17,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { SubmitButton } from '@/components/SubmitButton';
-import { Message } from '@/model/User';
+import type { Message } from '@/types/Message';
 import { ApiResponse } from '@/types/ApiResponse';
 
 type DeleteAlertProp = {
