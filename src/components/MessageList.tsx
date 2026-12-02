@@ -1,8 +1,7 @@
 'use client';
 
-import { useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { ArrowDown, Search } from 'lucide-react';
+import { ArrowDown, Loader2, Search } from 'lucide-react';
 import { Message } from '@/model/User';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
@@ -11,7 +10,8 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { DeleteAlert } from '@/components/DeleteAlert';
 import { ease, softSpring, spring } from '@/lib/motion';
 
-const PAGE_SIZE = 8;
+/** Notes fetched per request. Each appended page staggers in from its own first card. */
+export const MESSAGES_PAGE_SIZE = 24;
 
 const relative = new Intl.RelativeTimeFormat('en', { numeric: 'auto' });
 const fullDate = new Intl.DateTimeFormat('en-US', { dateStyle: 'long', timeStyle: 'short' });
@@ -33,30 +33,38 @@ function timeAgo(date: Date) {
 }
 
 type MessageListProps = {
+    /** The pages loaded so far, already filtered and sorted by the server. */
     messages: Message[];
+    /** Messages in the whole inbox; null until the first page arrives. */
+    total: number | null;
+    /** A fresh first page is loading (initial load, search, sort or refresh). */
     isLoading: boolean;
+    hasMore: boolean;
+    isLoadingMore: boolean;
+    onLoadMore: () => void;
+    query: string;
+    onQueryChange: (query: string) => void;
+    newestFirst: boolean;
+    onToggleOrder: () => void;
     onMessageDelete: (messageId: string) => void;
     emptyState: React.ReactNode;
 };
 
-export function MessageList({ messages, isLoading, onMessageDelete, emptyState }: MessageListProps) {
-    const [query, setQuery] = useState('');
-    const [newestFirst, setNewestFirst] = useState(true);
-    const [limit, setLimit] = useState(PAGE_SIZE);
-
-    const filtered = useMemo(() => {
-        const q = query.trim().toLowerCase();
-        return messages
-            .filter((m) => !q || m.content.toLowerCase().includes(q))
-            .sort((a, b) => {
-                const diff = new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
-                return newestFirst ? diff : -diff;
-            });
-    }, [messages, query, newestFirst]);
-
-    const shown = filtered.slice(0, limit);
-
-    if (isLoading && messages.length === 0) {
+export function MessageList({
+    messages,
+    total,
+    isLoading,
+    hasMore,
+    isLoadingMore,
+    onLoadMore,
+    query,
+    onQueryChange,
+    newestFirst,
+    onToggleOrder,
+    onMessageDelete,
+    emptyState,
+}: MessageListProps) {
+    if (total === null) {
         return (
             <div className="grid gap-3 md:grid-cols-2">
                 {Array.from({ length: 4 }).map((_, i) => (
@@ -70,7 +78,7 @@ export function MessageList({ messages, isLoading, onMessageDelete, emptyState }
         );
     }
 
-    if (messages.length === 0) return <>{emptyState}</>;
+    if (total === 0) return <>{emptyState}</>;
 
     return (
         <div>
@@ -82,16 +90,13 @@ export function MessageList({ messages, isLoading, onMessageDelete, emptyState }
                         placeholder="Search notes"
                         aria-label="Search notes"
                         value={query}
-                        onChange={(e) => {
-                            setQuery(e.target.value);
-                            setLimit(PAGE_SIZE);
-                        }}
+                        onChange={(e) => onQueryChange(e.target.value)}
                         className="h-10 pl-10 text-sm"
                     />
                 </div>
                 <Button
                     variant="ghost"
-                    onClick={() => setNewestFirst((v) => !v)}
+                    onClick={onToggleOrder}
                     className="ml-auto"
                     aria-label={newestFirst ? 'Sorted newest first. Switch to oldest first' : 'Sorted oldest first. Switch to newest first'}
                 >
@@ -103,7 +108,7 @@ export function MessageList({ messages, isLoading, onMessageDelete, emptyState }
             </div>
 
             <AnimatePresence mode="wait" initial={false}>
-                {filtered.length === 0 ? (
+                {messages.length === 0 && !isLoading && query.trim() ? (
                     <motion.p
                         key="no-results"
                         initial={{ opacity: 0, y: 4 }}
@@ -114,9 +119,15 @@ export function MessageList({ messages, isLoading, onMessageDelete, emptyState }
                         Nothing matches “{query}”.
                     </motion.p>
                 ) : (
-                    <motion.ul key="list" className="grid gap-3 md:grid-cols-2" initial={false}>
+                    <motion.ul
+                        key="list"
+                        className="grid gap-3 transition-opacity duration-200 md:grid-cols-2"
+                        style={{ opacity: isLoading ? 0.55 : 1 }}
+                        aria-busy={isLoading}
+                        initial={false}
+                    >
                         <AnimatePresence initial={false} mode="popLayout">
-                            {shown.map((message, i) => {
+                            {messages.map((message, i) => {
                                 const created = new Date(message.createdAt);
                                 return (
                                     <motion.li
@@ -127,7 +138,7 @@ export function MessageList({ messages, isLoading, onMessageDelete, emptyState }
                                             opacity: 1,
                                             y: 0,
                                             filter: 'blur(0px)',
-                                            transition: { duration: 0.5, ease, delay: Math.min(i, 8) * 0.04 },
+                                            transition: { duration: 0.5, ease, delay: Math.min(i % MESSAGES_PAGE_SIZE, 8) * 0.04 },
                                         }}
                                         exit={{
                                             opacity: 0,
@@ -167,10 +178,11 @@ export function MessageList({ messages, isLoading, onMessageDelete, emptyState }
                 )}
             </AnimatePresence>
 
-            {filtered.length > limit && (
+            {hasMore && (
                 <div className="mt-8 flex justify-center">
-                    <Button variant="outline" onClick={() => setLimit((l) => l + PAGE_SIZE)}>
-                        Show more
+                    <Button variant="outline" onClick={onLoadMore} disabled={isLoadingMore || isLoading} aria-busy={isLoadingMore}>
+                        {isLoadingMore && <Loader2 className="animate-spin" />}
+                        {isLoadingMore ? 'Loading' : 'Load more'}
                     </Button>
                 </div>
             )}
