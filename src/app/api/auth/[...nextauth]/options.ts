@@ -1,8 +1,8 @@
 import { NextAuthOptions } from "next-auth";
 import CredentialsProvider from 'next-auth/providers/credentials';
-import bcrypt from 'bcryptjs'
 import dbConnect from "@/lib/dbConnect";
 import UserModel from "@/model/User";
+import { verifyPassword } from "@/lib/password";
 
 export const authOptions: NextAuthOptions = {
     providers: [
@@ -21,7 +21,7 @@ export const authOptions: NextAuthOptions = {
                             {email: credentials.identifier},
                             {username: credentials.identifier}
                         ]
-                    })
+                    }).select('-messages').lean()
                     if(!user) {
                         throw new Error("No user found with this email or username")
                     }
@@ -29,7 +29,7 @@ export const authOptions: NextAuthOptions = {
                         throw new Error("Please verify your account before logging in")
                     }
 
-                    const isPasswordCorrect = await bcrypt.compare(credentials.password, user.password)
+                    const isPasswordCorrect = await verifyPassword(credentials.password, user.password)
 
                     if(isPasswordCorrect) {
                         return user
