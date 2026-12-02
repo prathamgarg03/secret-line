@@ -1,6 +1,7 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useDebounceValue } from 'usehooks-ts';
 import axios, { AxiosError } from 'axios';
 import { useSession } from 'next-auth/react';
 import type { User } from 'next-auth';
@@ -12,7 +13,7 @@ import { Switch } from '@/components/ui/switch';
 import { Label } from '@/components/ui/label';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
-import { MessageList } from '@/components/MessageList';
+import { MESSAGES_PAGE_SIZE, MessageList } from '@/components/MessageList';
 import { AnimatedNumber } from '@/components/motion/AnimatedNumber';
 import { Message } from '@/model/User';
 import { ApiResponse } from '@/types/ApiResponse';
@@ -56,7 +57,16 @@ function CopyButton({ value, className }: { value: string; className?: string })
 
 function Dashboard() {
   const [messages, setMessages] = useState<Message[]>([]);
+  const [total, setTotal] = useState<number | null>(null);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [isLoadingMore, setIsLoadingMore] = useState(false);
+  const [query, setQuery] = useState('');
+  const [debouncedQuery, setDebouncedQuery] = useDebounceValue('', 250);
+  const [newestFirst, setNewestFirst] = useState(true);
+  // Only the latest request may write state, so a slow response for an old search
+  // or sort can't overwrite a newer one.
+  const latestRequest = useRef(0);
   const [acceptMessage, setAcceptMessage] = useState(false);
   const [isSwitchLoading, setIsSwitchLoading] = useState(true);
 
@@ -78,31 +88,61 @@ function Dashboard() {
     }
   }, []);
 
-  const fetchMessages = useCallback(async (refresh = false) => {
-    try {
-      const response = await axios.get<ApiResponse>('/api/get-messages');
-      setMessages(response.data.messages || []);
-      if (refresh) toast.success('Inbox is up to date');
-    } catch (error) {
-      const axiosError = error as AxiosError<ApiResponse>;
-      toast.error(axiosError.response?.data.message || 'Couldn’t load your notes.');
-    } finally {
-      setIsLoading(false);
-    }
-  }, []);
+  /** Loads the first page (cursor null) or appends the page after `cursor`. */
+  const fetchMessages = useCallback(
+    async ({ cursor = null, refresh = false }: { cursor?: string | null; refresh?: boolean } = {}) => {
+      const requestId = ++latestRequest.current;
+      if (cursor) setIsLoadingMore(true);
+      else setIsLoading(true);
+      try {
+        const response = await axios.get<ApiResponse>('/api/get-messages', {
+          params: {
+            limit: MESSAGES_PAGE_SIZE,
+            order: newestFirst ? 'desc' : 'asc',
+            q: debouncedQuery.trim() || undefined,
+            cursor: cursor ?? undefined,
+          },
+        });
+        if (requestId !== latestRequest.current) return;
+        const page = response.data.messages ?? [];
+        setMessages((prev) => (cursor ? [...prev, ...page] : page));
+        setNextCursor(response.data.nextCursor ?? null);
+        setTotal(response.data.total ?? 0);
+        if (refresh) toast.success('Inbox is up to date');
+      } catch (error) {
+        if (requestId !== latestRequest.current) return;
+        const axiosError = error as AxiosError<ApiResponse>;
+        toast.error(axiosError.response?.data.message || 'Couldn’t load your notes.');
+        setTotal((t) => t ?? 0);
+      } finally {
+        if (requestId === latestRequest.current) {
+          setIsLoading(false);
+          setIsLoadingMore(false);
+        }
+      }
+    },
+    [newestFirst, debouncedQuery]
+  );
+
+  // First page on sign-in, and again whenever the search or sort order changes.
+  useEffect(() => {
+    if (!user) return;
+    // Defer to a microtask so the fetch starts after this effect commits.
+    queueMicrotask(() => fetchMessages());
+  }, [user, fetchMessages]);
 
   useEffect(() => {
     if (!user) return;
-    // Defer to a microtask so the fetches start after this effect commits.
-    queueMicrotask(() => {
-      fetchMessages();
-      fetchAcceptMessage();
-    });
-  }, [user, fetchMessages, fetchAcceptMessage]);
+    queueMicrotask(() => fetchAcceptMessage());
+  }, [user, fetchAcceptMessage]);
 
-  const refreshMessages = () => {
-    setIsLoading(true);
-    fetchMessages(true);
+  const refreshMessages = () => fetchMessages({ refresh: true });
+  const loadMore = () => {
+    if (nextCursor) fetchMessages({ cursor: nextCursor });
+  };
+  const changeQuery = (value: string) => {
+    setQuery(value);
+    setDebouncedQuery(value);
   };
 
   const handleSwitchChange = async (next: boolean) => {
@@ -121,6 +161,7 @@ function Dashboard() {
 
   const handleDeleteMessage = (messageId: string) => {
     setMessages((prev) => prev.filter((message) => String(message._id) !== messageId));
+    setTotal((t) => (t === null ? t : Math.max(t - 1, 0)));
   };
 
   const shareLink = async () => {
@@ -233,7 +274,7 @@ function Dashboard() {
         <div className="mb-5 flex items-baseline justify-between">
           <h2 id="notes-heading" className="flex items-baseline gap-2.5 text-xl">
             Notes
-            <AnimatedNumber value={messages.length} className="text-base text-muted-foreground tabular-nums" />
+            <AnimatedNumber value={total ?? 0} className="text-base text-muted-foreground tabular-nums" />
           </h2>
           <Tooltip>
             <TooltipTrigger asChild>
@@ -253,7 +294,15 @@ function Dashboard() {
 
         <MessageList
           messages={messages}
+          total={total}
           isLoading={isLoading}
+          hasMore={nextCursor !== null}
+          isLoadingMore={isLoadingMore}
+          onLoadMore={loadMore}
+          query={query}
+          onQueryChange={changeQuery}
+          newestFirst={newestFirst}
+          onToggleOrder={() => setNewestFirst((v) => !v)}
           onMessageDelete={handleDeleteMessage}
           emptyState={
             <motion.div

@@ -1,62 +1,68 @@
+import { randomInt } from "crypto";
 import dbConnect from "@/lib/dbConnect";
 import UserModel from "@/model/User";
-import bcrypt from "bcryptjs"
+import { hashPassword } from "@/lib/password";
+import { signUpSchema } from "@/schemas/signUpSchema";
 import { sendverificationEmail } from "@/helpers/sendVerificationEmail";
 
 export async function POST(request: Request) {
-    await dbConnect()
+    const [body] = await Promise.all([request.json().catch(() => null), dbConnect()])
+
+    const parsed = signUpSchema.safeParse(body)
+    if (!parsed.success) {
+        return Response.json({
+            success: false,
+            message: parsed.error.issues[0]?.message ?? "Invalid sign-up details"
+        }, { status: 400 })
+    }
+    const { username, email, password } = parsed.data
+
     try {
-        const {username, email, password} = await request.json()
-        const existingUserVerifiedByUsername = await UserModel.findOne({
-            username,
-            isVerified: true
-        })
+        // Hash on the thread pool while the two lookups are in flight. Both success
+        // paths need the hash; only the rejection paths waste it.
+        const hashing = hashPassword(password)
+        hashing.catch(() => {}) // avoid an unhandled rejection if we return early
+
+        const [existingUserVerifiedByUsername, existingUserByEmail] = await Promise.all([
+            UserModel.exists({ username, isVerified: true }),
+            UserModel.findOne({ email }).select('-messages'),
+        ])
         if(existingUserVerifiedByUsername) {
             return Response.json({
                 success: false,
                 message: "Username is already taken"
             }, {status: 400})
         }
+        if(existingUserByEmail?.isVerified) {
+            return Response.json({
+                success: false,
+                message: "User already exists with this email"
+            }, {status: 400})
+        }
 
-        const existingUserByEmail= await UserModel.findOne({email})
-        const verificationCode = Math.floor(100000 + Math.random() * 900000).toString()
+        const verificationCode = randomInt(100000, 1000000).toString()
+        const verficationCodeExpiry = new Date(Date.now() + 3600000)
+        const hashedPassword = await hashing
 
         if(existingUserByEmail) {
-            if(existingUserByEmail.isVerified) {
-                return Response.json({
-                    success: false,
-                    message: "User already exists with this email"
-                }, {status: 400})
-            } else {
-                const hashedPassword = await bcrypt.hash(password, 10)
-                existingUserByEmail.password = hashedPassword
-                existingUserByEmail.verificationCode = verificationCode
-                existingUserByEmail.verficationCodeExpiry = new Date(Date.now() + 3600000)
-                await existingUserByEmail.save()
-            }
+            existingUserByEmail.password = hashedPassword
+            existingUserByEmail.verificationCode = verificationCode
+            existingUserByEmail.verficationCodeExpiry = verficationCodeExpiry
+            await existingUserByEmail.save()
         } else {
-            const hashedPassword = await bcrypt.hash(password, 10)
-            const expiryDate = new Date()
-            expiryDate.setHours(expiryDate.getHours() + 1)
-
-            const newUser = new UserModel({
+            await UserModel.create({
                 username,
                 email,
                 password: hashedPassword,
                 verificationCode,
-                verficationCodeExpiry: expiryDate,
+                verficationCodeExpiry,
                 isVerified: false,
                 isAcceptingMessage: true,
                 messages: []
             })
-            await newUser.save()
         }
-        const emailResponse = await sendverificationEmail(
-            email, 
-            username, 
-            verificationCode
-        )
 
+        const emailResponse = await sendverificationEmail(email, username, verificationCode)
         if(!emailResponse.success) {
             return Response.json({
                 success: false,
@@ -72,7 +78,7 @@ export async function POST(request: Request) {
         console.error("Error registering user", error)
         return Response.json({
             success: false,
-            messaage: "Error registering user"
+            message: "Error registering user"
         }, {
             status: 500
         })

@@ -23,7 +23,8 @@ export async function POST(request: Request) {
         }
 
 
-        const existingUsername = await UserModel.findOne({
+        // exists() returns only the _id instead of hydrating the user and all their messages.
+        const existingUsername = await UserModel.exists({
             username,
             isVerified: true
         })

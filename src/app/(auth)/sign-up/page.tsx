@@ -1,12 +1,11 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useForm } from 'react-hook-form';
 import * as z from 'zod';
-import { useDebounceCallback } from 'usehooks-ts';
 import axios, { AxiosError } from 'axios';
 import { toast } from 'sonner';
 import { signUpSchema } from '@/schemas/signUpSchema';
@@ -16,41 +15,17 @@ import { Input } from '@/components/ui/input';
 import { AuthShell } from '@/components/AuthShell';
 import { SubmitButton } from '@/components/SubmitButton';
 import { UsernameStatus } from '@/components/UsernameStatus';
+import { useUsernameAvailability } from '@/hooks/useUsernameAvailability';
 
 function SignUpForm() {
-    const [username, setUsername] = useState('');
-    const [usernameMessage, setUsernameMessage] = useState('');
-    const [isCheckingUsername, setIsCheckingUsername] = useState(false);
     const [isSubmitting, setIsSubmitting] = useState(false);
-
-    const debounced = useDebounceCallback(setUsername, 300);
+    const { state: usernameState, onInput: checkUsername } = useUsernameAvailability();
     const router = useRouter();
 
     const form = useForm<z.infer<typeof signUpSchema>>({
         resolver: zodResolver(signUpSchema),
         defaultValues: { username: '', email: '', password: '' },
     });
-
-    useEffect(() => {
-        const checkUsernameUnique = async () => {
-            if (!username) {
-                setUsernameMessage('');
-                return;
-            }
-            setIsCheckingUsername(true);
-            setUsernameMessage('');
-            try {
-                const response = await axios.post('/api/check-username-unique', { username });
-                setUsernameMessage(response.data.message);
-            } catch (error) {
-                const axiosError = error as AxiosError<ApiResponse>;
-                setUsernameMessage(axiosError.response?.data.message ?? 'Couldn’t check that username. Try again.');
-            } finally {
-                setIsCheckingUsername(false);
-            }
-        };
-        checkUsernameUnique();
-    }, [username]);
 
     const onSubmit = async (data: z.infer<typeof signUpSchema>) => {
         setIsSubmitting(true);
@@ -98,16 +73,12 @@ function SignUpForm() {
                                             {...field}
                                             onChange={(e) => {
                                                 field.onChange(e);
-                                                debounced(e.target.value);
+                                                checkUsername(e.target.value);
                                             }}
                                         />
                                     </div>
                                 </FormControl>
-                                <UsernameStatus
-                                    checking={isCheckingUsername}
-                                    message={usernameMessage}
-                                    available={usernameMessage === 'Username is unique'}
-                                />
+                                <UsernameStatus {...usernameState} />
                                 <FormMessage />
                             </FormItem>
                         )}

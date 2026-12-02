@@ -9,9 +9,7 @@ import { Message } from "@/model/User";
 export async function DELETE(request: Request, {params}: 
 {params: Promise<{messageid: string}>}) {
     const { messageid: messageId } = await params
-    await dbConnect()
-
-    const session = await getServerSession(authOptions)
+    const [session] = await Promise.all([getServerSession(authOptions), dbConnect()])
     const user: User = session?.user as User
 
     if (!session || !user) {

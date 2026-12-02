@@ -1,11 +1,10 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import type { User } from 'next-auth';
 import { signOut, useSession } from 'next-auth/react';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useForm } from 'react-hook-form';
-import { useDebounceCallback } from 'usehooks-ts';
 import { z } from 'zod';
 import axios, { AxiosError } from 'axios';
 import { AnimatePresence, motion } from 'motion/react';
@@ -16,6 +15,7 @@ import { Input } from '@/components/ui/input';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { SubmitButton } from '@/components/SubmitButton';
 import { UsernameStatus } from '@/components/UsernameStatus';
+import { useUsernameAvailability } from '@/hooks/useUsernameAvailability';
 import { resetPasswordSchema, usernameSchema } from '@/schemas/signUpSchema';
 import { ApiResponse } from '@/types/ApiResponse';
 import { blurUp, ease, spring, stagger } from '@/lib/motion';
@@ -32,38 +32,9 @@ function ProfilePage() {
     const user = session?.user as User | undefined;
     const [tab, setTab] = useState<Tab>('username');
 
-    const [username, setUsername] = useState('');
-    const [usernameMessage, setUsernameMessage] = useState('');
-    const [isCheckingUsername, setIsCheckingUsername] = useState(false);
+    const { state: usernameState, onInput: checkUsername } = useUsernameAvailability(user?.username);
     const [isUsernameSubmitting, setIsUsernameSubmitting] = useState(false);
     const [isPasswordSubmitting, setIsPasswordSubmitting] = useState(false);
-
-    const debounced = useDebounceCallback(setUsername, 300);
-
-    useEffect(() => {
-        const checkUsernameUnique = async () => {
-            if (!username) {
-                setUsernameMessage('');
-                return;
-            }
-            if (username === user?.username) {
-                setUsernameMessage('That’s already your username');
-                return;
-            }
-            setIsCheckingUsername(true);
-            setUsernameMessage('');
-            try {
-                const response = await axios.post('/api/check-username-unique', { username });
-                setUsernameMessage(response.data.message);
-            } catch (error) {
-                const axiosError = error as AxiosError<ApiResponse>;
-                setUsernameMessage(axiosError.response?.data.message ?? 'Couldn’t check that username. Try again.');
-            } finally {
-                setIsCheckingUsername(false);
-            }
-        };
-        checkUsernameUnique();
-    }, [username, user?.username]);
 
     const usernameForm = useForm<z.infer<typeof usernameSchema>>({
         resolver: zodResolver(usernameSchema),
@@ -187,16 +158,12 @@ function ProfilePage() {
                                                                     {...field}
                                                                     onChange={(e) => {
                                                                         field.onChange(e);
-                                                                        debounced(e.target.value);
+                                                                        checkUsername(e.target.value);
                                                                     }}
                                                                 />
                                                             </div>
                                                         </FormControl>
-                                                        <UsernameStatus
-                                                            checking={isCheckingUsername}
-                                                            message={usernameMessage}
-                                                            available={usernameMessage === 'Username is unique'}
-                                                        />
+                                                        <UsernameStatus {...usernameState} />
                                                         <FormMessage />
                                                     </FormItem>
                                                 )}

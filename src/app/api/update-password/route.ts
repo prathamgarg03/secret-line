@@ -1,19 +1,19 @@
 import dbConnect from "@/lib/dbConnect"
 import UserModel from "@/model/User"
-import bcrypt from 'bcryptjs'
+import { hashPassword, verifyPassword } from "@/lib/password"
 
 export async function POST(request: Request) {
     await dbConnect()
     const { oldPassword, newPassword, username } = await request.json()
     try {
-        const user = await UserModel.findOne({ username }).exec()
+        const user = await UserModel.findOne({ username }).select('-messages').exec()
         if (!user) {
             return Response.json({
                 success: false,
                 message: "User not found"
             }, { status: 404 })
         }
-        const isPasswordCorrect = await bcrypt.compare(oldPassword, user.password)
+        const isPasswordCorrect = await verifyPassword(oldPassword, user.password)
         if (!isPasswordCorrect) {
             return Response.json({
                 success: false,
@@ -21,7 +21,7 @@ export async function POST(request: Request) {
             }, { status: 403 })
         }
 
-        const hashedPassword = await bcrypt.hash(newPassword, 10)
+        const hashedPassword = await hashPassword(newPassword)
         user.password = hashedPassword;
         const updatedUser = await user.save();
         if (updatedUser) {
