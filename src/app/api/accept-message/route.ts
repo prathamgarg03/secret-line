@@ -3,12 +3,13 @@ import { authOptions } from "../auth/[...nextauth]/options";
 import dbConnect from "@/lib/dbConnect";
 import UserModel from "@/model/User";
 import { User } from "next-auth";
-import mongoose from "mongoose";
 
 export async function POST(request: Request) {
-    await dbConnect()
-
-    const session = await getServerSession(authOptions)
+    const [session, body] = await Promise.all([
+        getServerSession(authOptions),
+        request.json(),
+        dbConnect(),
+    ])
     const user: User = session?.user as User
 
     if(!session || !session.user) {
@@ -18,16 +19,15 @@ export async function POST(request: Request) {
         }, { status: 401 })
     }
 
-    const userId = new mongoose.Types.ObjectId(user._id)
-    const {acceptMessage} = await request.json()
     try {
-        const updatedUser = await UserModel.findByIdAndUpdate(
-            userId,
-            { isAcceptingMessage: acceptMessage },
-            { new: true }
+        // updateOne instead of findByIdAndUpdate: no document is read back, and the
+        // response no longer ships the password hash and every message to the client.
+        const result = await UserModel.updateOne(
+            { _id: user._id },
+            { $set: { isAcceptingMessage: body.acceptMessage } }
         )
 
-        if(!updatedUser) {
+        if(result.matchedCount === 0) {
             return Response.json({
                 success: false,
                 message: "Failed to update user to accept messages"
@@ -37,7 +37,6 @@ export async function POST(request: Request) {
         return Response.json({
             success: true,
             message: "Message acceptance status updated successfully",
-            updatedUser
         }, { status: 200 })
 
     } catch(error) {
@@ -49,10 +48,8 @@ export async function POST(request: Request) {
     }
 }
 
-export async function GET(request: Request) {
-    await dbConnect()
-
-    const session = await getServerSession(authOptions)
+export async function GET() {
+    const [session] = await Promise.all([getServerSession(authOptions), dbConnect()])
     const user: User = session?.user as User
 
     if(!session || !session.user) {
@@ -62,9 +59,8 @@ export async function GET(request: Request) {
         }, { status: 401 })
     }
 
-    const userId = new mongoose.Types.ObjectId(user._id)
     try {
-        const foundUser = await UserModel.findById(userId)
+        const foundUser = await UserModel.findById(user._id, { isAcceptingMessage: 1 }).lean()
 
         if(!foundUser) {
             return Response.json({
@@ -84,5 +80,4 @@ export async function GET(request: Request) {
             message: "Error in getting message acceptance status"
         }, { status: 500 })
     }
-    
 }

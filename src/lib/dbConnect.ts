@@ -1,24 +1,25 @@
 import mongoose from "mongoose";
 
-type ConnectionObject = {
-    isConnected ?: number
+// Cache the connection promise on globalThis so it survives dev HMR reloads and is
+// shared by concurrent requests on a warm serverless instance. Without this, every
+// request that arrives before the first connect resolves opens its own connection.
+const globalForMongoose = globalThis as unknown as {
+    mongooseConn?: Promise<typeof mongoose>
 }
 
-const connection : ConnectionObject = {}
-
 async function dbConnect(): Promise<void> {
-    if(connection.isConnected) {
-        console.log("Already connected to database")
-        return
+    if (mongoose.connection.readyState === 1) return
+
+    if (!globalForMongoose.mongooseConn) {
+        globalForMongoose.mongooseConn = mongoose
+            .connect(process.env.MONGODB_URI || "", { maxPoolSize: 10 })
+            .catch((error) => {
+                // Let the next request retry instead of killing the process.
+                globalForMongoose.mongooseConn = undefined
+                throw error
+            })
     }
-     try {
-        const db = await mongoose.connect(process.env.MONGODB_URI || "", {})
-        connection.isConnected = db.connections[0].readyState
-        console.log("DB connected successfully")
-     } catch(error) {
-        console.log("DB connection failed", error)
-        process.exit()
-     }
-} 
+    await globalForMongoose.mongooseConn
+}
 
 export default dbConnect

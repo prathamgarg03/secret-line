@@ -21,7 +21,7 @@ export async function POST(request: Request) {
         }
 
         const decodeUsername = decodeURIComponent(username)
-        const user = await UserModel.findOne({username: decodeUsername})
+        const user = await UserModel.findOne({username: decodeUsername}).select('-messages')
         if(!user) {
             return Response.json({
                 success: false,
