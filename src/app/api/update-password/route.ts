@@ -6,7 +6,7 @@ export async function POST(request: Request) {
     await dbConnect()
     const { oldPassword, newPassword, username } = await request.json()
     try {
-        const user = await UserModel.findOne({ username }).select('-messages').exec()
+        const user = await UserModel.findOne({ username }).exec()
         if (!user) {
             return Response.json({
                 success: false,

@@ -25,7 +25,7 @@ export async function POST(request: Request) {
 
         const [existingUserVerifiedByUsername, existingUserByEmail] = await Promise.all([
             UserModel.exists({ username, isVerified: true }),
-            UserModel.findOne({ email }).select('-messages'),
+            UserModel.findOne({ email }),
         ])
         if(existingUserVerifiedByUsername) {
             return Response.json({
@@ -57,8 +57,7 @@ export async function POST(request: Request) {
                 verificationCode,
                 verficationCodeExpiry,
                 isVerified: false,
-                isAcceptingMessage: true,
-                messages: []
+                isAcceptingMessage: true
             })
         }
 

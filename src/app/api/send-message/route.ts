@@ -1,29 +1,35 @@
 import dbConnect from "@/lib/dbConnect";
 import UserModel from "@/model/User";
+import MessageModel from "@/model/Message";
+import { messageSchema } from "@/schemas/messageSchema";
 
 export async function POST(request: Request) {
-    const [{ username, content }] = await Promise.all([request.json(), dbConnect()])
-    try {
-        // Atomic $push in a single round trip. Previously this loaded the full user
-        // document (every message ever received) just to append one and save it back.
-        const result = await UserModel.updateOne(
-            { username, isAcceptingMessage: true },
-            { $push: { messages: { content, createdAt: new Date() } } }
-        )
+    const [body] = await Promise.all([request.json().catch(() => null), dbConnect()])
 
-        if (result.matchedCount === 0) {
-            // Only on the failure path: work out whether the user is missing or paused.
-            const exists = await UserModel.exists({ username })
-            return exists
-                ? Response.json({
-                    success: false,
-                    message: "User is not accepting messages"
-                }, { status: 403 })
-                : Response.json({
-                    success: false,
-                    message: "User not found"
-                }, { status: 404 })
+    const parsed = messageSchema.safeParse(body)
+    if (!parsed.success || typeof body?.username !== "string") {
+        return Response.json({
+            success: false,
+            message: parsed.error?.issues[0]?.message ?? "Invalid message"
+        }, { status: 400 })
+    }
+
+    try {
+        const user = await UserModel.findOne({ username: body.username }, { isAcceptingMessage: 1 }).lean()
+        if (!user) {
+            return Response.json({
+                success: false,
+                message: "User not found"
+            }, { status: 404 })
         }
+        if (!user.isAcceptingMessage) {
+            return Response.json({
+                success: false,
+                message: "User is not accepting messages"
+            }, { status: 403 })
+        }
+
+        await MessageModel.create({ userId: user._id, content: parsed.data.content })
 
         return Response.json({
             success: true,
