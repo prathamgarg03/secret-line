@@ -2,16 +2,14 @@
 
 import { AnimatePresence, motion } from 'motion/react';
 import { ArrowDown, Loader2, Search } from 'lucide-react';
-import { Message } from '@/model/User';
+import type { Message } from '@/types/Message';
+import { MESSAGES_PAGE_SIZE } from '@/types/Message';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { DeleteAlert } from '@/components/DeleteAlert';
 import { ease, softSpring, spring } from '@/lib/motion';
-
-/** Notes fetched per request. Each appended page staggers in from its own first card. */
-export const MESSAGES_PAGE_SIZE = 24;
 
 const relative = new Intl.RelativeTimeFormat('en', { numeric: 'auto' });
 const fullDate = new Intl.DateTimeFormat('en-US', { dateStyle: 'long', timeStyle: 'short' });
@@ -133,13 +131,12 @@ export function MessageList({
                                     <motion.li
                                         key={String(message._id)}
                                         layout
-                                        initial={{ opacity: 0, y: 10, filter: 'blur(6px)' }}
-                                        animate={{
-                                            opacity: 1,
-                                            y: 0,
-                                            filter: 'blur(0px)',
-                                            transition: { duration: 0.5, ease, delay: Math.min(i % MESSAGES_PAGE_SIZE, 8) * 0.04 },
-                                        }}
+                                        // Entrance runs in CSS (starts at first paint, even before
+                                        // hydration); motion keeps layout, hover and exit.
+                                        style={{
+                                            '--enter-y': '10px',
+                                            '--enter-delay': `${Math.min(i % MESSAGES_PAGE_SIZE, 8) * 0.04}s`,
+                                        } as React.CSSProperties}
                                         exit={{
                                             opacity: 0,
                                             scale: 0.94,
@@ -148,7 +145,7 @@ export function MessageList({
                                         }}
                                         transition={softSpring}
                                         whileHover={{ y: -2 }}
-                                        className="group flex flex-col justify-between gap-5 rounded-2xl border bg-card p-5 shadow-[var(--shadow-hairline)] transition-shadow duration-300 hover:shadow-[var(--shadow-soft)]"
+                                        className="animate-enter group flex flex-col justify-between gap-5 rounded-2xl border bg-card p-5 shadow-[var(--shadow-hairline)] transition-shadow duration-300 hover:shadow-[var(--shadow-soft)]"
                                     >
                                         <p className="text-[15px] leading-relaxed break-words whitespace-pre-wrap">
                                             {message.content}
@@ -158,6 +155,8 @@ export function MessageList({
                                                 <TooltipTrigger asChild>
                                                     <time
                                                         dateTime={created.toISOString()}
+                                                        // Relative time can tick over between server render and hydration.
+                                                        suppressHydrationWarning
                                                         tabIndex={0}
                                                         className="rounded text-xs text-muted-foreground focus-visible:outline-hidden focus-visible:ring-4 focus-visible:ring-iris/15"
                                                     >
